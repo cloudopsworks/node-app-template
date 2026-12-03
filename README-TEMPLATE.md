@@ -39,7 +39,7 @@ It is not an example application by itself; you are expected to copy it, rename 
 - Cloud Ops Works CI/CD configuration in `.cloudopsworks/`
 - GitHub Actions workflows in `.github/workflows/`
 - Deployment input samples for multiple targets under `.cloudopsworks/vars/`
-- API Gateway sample definitions under `apifiles/`
+- AWS API Gateway and Azure API Management sample definitions under `apifiles/`
 - Deprecated Make compatibility wrappers for release/version operations
 
 ## Repository layout
@@ -264,18 +264,23 @@ Common fields:
 
 ## API definitions
 
-Sample API Gateway/OpenAPI files are stored in:
+Sample API Gateway and Azure API Management OpenAPI files are stored in:
 
 ```text
 apifiles/
 ```
 
-Examples included:
+AWS API Gateway examples:
 
 - `sample-http.yaml`
 - `sample-rest-custom-sqs.yaml`
 - `sample-rest-lambda.yaml`
 - `sample-rest-vpc-link.yaml`
+
+For Azure API Management, [`azure/test.yaml`](apifiles/azure/test.yaml)
+defines `GET /test`, and [`azure/status.json`](apifiles/azure/status.json)
+defines an optional `GET /status` API. They use OpenAPI 3.0.1 and do not
+contain AWS integration extensions.
 
 If your service publishes APIs through the Cloud Ops Works gateway flow:
 
@@ -352,6 +357,14 @@ its native path when `cloud: digitalocean` is selected and does not use OIDC.
 Close outstanding previews with their original provider, opt-in setting, state backend,
 namespace and credentials before changing any of them. A template rollback does not remove a preview.
 
+**Patch upgrade for existing native Azure repositories:** Before running the upgraded
+workflows, change the common deployment caller's
+`id-token: none` to `write` in `.github/workflows/main-build.yml` and, when
+publishing preview images, in `.github/workflows/pr-build.yml`. GitHub permissions
+apply to the entire job, not to a provider step. Leave this permission disabled for
+AWS, GCP and DigitalOcean. Never grant it to the untrusted PR build job itself.
+Recheck these permissions after each template upgrade.
+
 Custom callers of this template's reusable deployment or registry workflow must
 pass `native_azure: true` and grant their Azure-only calling job
 `permissions: {id-token: write}` **in addition to their other required
@@ -374,16 +387,72 @@ the selected target and its registry/state dependencies first.
   for a ready-to-run ZIP and an explicit Linux runtime; Functions ZIPs must include
   root-level `host.json`. Static builds need `index.html` and dedicated Storage/Spaces;
   DigitalOcean Spaces does not configure CDN, DNS, or routing.
-- **Azure API Management:** Provision the APIM service separately with infrastructure
-  IaC. To deploy APIs and policies alongside an Azure workload, set
-  `apis.enabled: true` in `inputs-global.yaml` and copy
-  `.cloudopsworks/vars/apigw/apis-AZURE-ENV.yaml` to
-  `.cloudopsworks/vars/apigw/apis-<environment>.yaml`. Set
-  `azure.apim.openapi_path` to a committed checkout-relative OpenAPI file.
-  Policies here are API-scoped. The infrastructure project based on
-  `terragrunt-project-template` owns the APIM service, global policies, shared
-  products, and API-to-product associations. APIM is not an application
-  deployment target.
+- **Application APIs (AWS and Azure):** Enable `apis.enabled` in
+  `.cloudopsworks/vars/inputs-global.yaml`. Both providers use the same
+  [API list](.cloudopsworks/vars/apigw/apis-global.yaml) and environment
+  files: [dev](.cloudopsworks/vars/apigw/apis-dev.yaml),
+  [uat](.cloudopsworks/vars/apigw/apis-uat.yaml), and
+  [prod](.cloudopsworks/vars/apigw/apis-prod.yaml). Add each `name` and
+  `version` to the shared list. In every API-enabled environment, add a matching
+  entry for each API under `apigw_definitions` for AWS or `azure_apim` for Azure.
+  The deployment uses only the list for the selected cloud. Set each entry's
+  `file_name` to a **stem relative to** the shared `api_files_dir`
+  (default: `apifiles`), without a file extension. Keep AWS artifacts at the
+  top of that directory (for example, `file_name: test` for
+  `apifiles/test.yaml`). Azure reads specs from the checkout and can use
+  `file_name: azure/test` for `apifiles/azure/test.yaml`.
+  The commented `status/v1` examples show where to add a second API: enable it in
+  the shared list and in the selected provider list for each API-enabled environment.
+- **Provider settings:** AWS uses `mapping` and the existing AWS settings.
+  For Azure, set `azure.resource_group` and `azure.api_management_name` once per
+  environment to select an existing APIM service. Set optional defaults under
+  `azure`: `service_url`, `subscription_required`, `required_product_ids`, and
+  `policy_xml`. Set the same field directly on an `azure_apim` entry to replace
+  its default for that API, including `subscription_required: false` or
+  `required_product_ids: []`. Product IDs are read-only prerequisites. A
+  default `policy_xml` is applied to each API separately, never to the service.
+  Each API's `path` defaults to `name/version`; AWS `mapping` has no effect on
+  it. Use a distinct route for each API/version. Adding a version does not
+  create an APIM version set. The platform Terragrunt project owns the APIM
+  service, global policies, products and product associations. If an application
+  already manages a singleton Azure API, keep its existing configuration until the
+  Terraform state handoff has been reviewed. The catalog uses the same backend
+  and will not silently replace the old API.
+- **Try the Azure samples in a test environment:** Fresh templates include
+  [test.yaml](apifiles/azure/test.yaml) and [status.json](apifiles/azure/status.json).
+  `tronador repos upgrade` preserves application-owned API files: in an existing
+  repository, copy these two samples into `<api_files_dir>/azure/` yourself
+  before enabling the demo. If the catalog files are missing too, copy
+  `apis-global.yaml` and the desired `apis-<environment>.yaml` into
+  `.cloudopsworks/vars/apigw/`. Do not overwrite production specs or singleton
+  overlays. Select your existing APIM
+  service by uncommenting the Azure catalog example in `apis-dev.yaml` (remove one
+  leading `# ` from each example line). Leave the UAT/prod examples commented.
+  Enable `status/v1` in both the shared list and
+  the dev Azure list to publish both specs. Use an HTTPS `azure.service_url`
+  that serves `/test` and `/status`, or temporarily set the following
+  [mock-response policy](https://learn.microsoft.com/azure/api-management/mock-response-policy)
+  under `azure:` to test both APIs without a backend:
+
+  ```yaml
+  policy_xml: |-
+    <policies>
+      <inbound>
+        <base />
+        <mock-response status-code="200" content-type="application/json" />
+      </inbound>
+      <backend><base /></backend>
+      <outbound><base /></outbound>
+      <on-error><base /></on-error>
+    </policies>
+  ```
+
+  Use your gateway hostname to request `GET /test-apis/api/2.0/test`
+  and `GET /status/v1/status`. Send your `Ocp-Apim-Subscription-Key` header
+  when the API requires a key. To test an override, place `subscription_required: false`
+  or a different `policy_xml` on the `status/v1` entry; the test API still
+  inherits the shared settings. Remove the mock policy before configuring
+  a real backend.
 - **Previews:** Set `preview.enabled: true` and `preview.kubernetes: true` and
   configure `preview/inputs.yaml` and `preview/values.yaml` for the existing AKS
   or DOKS cluster. Previews use a PR-specific namespace and state. Do not enable

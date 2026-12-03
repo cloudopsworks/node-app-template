@@ -10,7 +10,8 @@ retained only for compatibility.
   documentation also needs refresh, run `tronador docs targets` first.
 - Use `tronador versions` for branch and version workflows. Before starting a
   feature, verify that the active GitVersion configuration declares the intended
-  `# Agents: WayOfWork=...` policy; missing or contradictory metadata is a blocker.
+  `# Agents: WayOfWork=...` policy. Missing or contradictory metadata blocks a
+  release, except for the verified template source described under [Release Workflow](#release-workflow--use-cw-release).
   `tronador versions feature start "<slug>"` starts from `develop` for GitFlow and
   from the configured primary branch for GitHub Flow or trunk-based development.
   Use the matching `publish` and `finish` subcommands, and use
@@ -365,6 +366,12 @@ apply to the entire job, not to a provider step. Leave this permission disabled 
 AWS, GCP and DigitalOcean. Never grant it to the untrusted PR build job itself.
 Recheck these permissions after each template upgrade.
 
+**Patch upgrade for existing GCP repositories:** Before installing the new
+workflows, set the GitHub Actions secret `DEPLOY_GCP_CREDENTIALS` at the
+same scope as the existing deployment credential. The upgraded workflows
+read only the new name. Keep the previous secret until all callers using it
+have been upgraded; the separate build and preview secrets are unchanged.
+
 Custom callers of this template's reusable deployment or registry workflow must
 pass `native_azure: true` and grant their Azure-only calling job
 `permissions: {id-token: write}` **in addition to their other required
@@ -377,13 +384,30 @@ preview jobs call the provider-specific Blueprint actions alongside AWS and GCP.
 uses Terraform/OpenTofu to manage only application resources; provision
 the selected target and its registry/state dependencies first.
 
+The Azure and DigitalOcean target files already identify the cloud: put the
+target settings at the root under their workload key, without an outer
+`azure` or `digitalocean` key. Use existing resource names where possible;
+the examples show optional ID alternatives. In the shared Kubernetes and
+preview inputs, put settings directly under `azure`, `digitalocean` or `gcp`.
+These examples require Blueprint v5.10.117 or later on the v5.10 line. If your
+workflows still pin an older Blueprint commit, upgrade those pins before switching
+from IDs to names or using explicit GKE secret mappings.
+
+For Kubernetes secrets, use [Azure Key Vault](https://external-secrets.io/latest/provider/azure-key-vault/)
+on AKS or [Google Secret Manager](https://external-secrets.io/latest/provider/google-secrets-manager/)
+on GKE with the External Secrets Operator. Use an existing store backed by
+a workload identity, or configure a namespaced store with an existing
+federated service account where supported. Explicit mappings in
+`inputs-KUBERNETES-ENV.yaml` keep payloads out of Terraform plans and state.
+Previews can reuse a platform-owned `ClusterSecretStore` scoped to trusted
+preview namespaces and preview-only secrets.
+
 - **Images:** AKS, DOKS, Azure Container Apps, Azure Web App in `image` mode, and
   DigitalOcean App Platform use the published image digest, never `latest`. DOKS needs
   DOCR image pull access in the target namespace (including ephemeral preview namespaces).
   App Platform uses the connected account's DOCR and runs a service or worker, not a Function.
-- **ZIPs and static builds:** Set `azure.artifact_path` or
-  `digitalocean.artifact_path` in the environment file to the checkout-relative prebuilt
-  ZIP or static directory. Azure Web App selects `azure.webapp.artifact_mode: package`
+- **ZIPs and static builds:** Set the top-level `artifact_path` in the environment
+  file to the prebuilt ZIP or static directory relative to the checkout root. Azure Web App selects `webapp.artifact_mode: package`
   for a ready-to-run ZIP and an explicit Linux runtime; Functions ZIPs must include
   root-level `host.json`. Static builds need `index.html` and dedicated Storage/Spaces;
   DigitalOcean Spaces does not configure CDN, DNS, or routing.
@@ -669,6 +693,20 @@ When a merge cannot be resolved automatically (for example, the upstream templat
 
 All releases **must** be performed using the `cw-release` skill from the CloudOps Works skill set. Do **not** create release branches, hotfix branches, version tags, or release PRs manually — the skill owns the full GitFlow-aware release lifecycle for this repository.
 
+**Template source only:** When GitHub confirms the repository is the canonical
+`cloudopsworks/node-app-template` template and `.cloudopsworks/gitversion.yaml`
+is absent from the checkout, index and primary branch, release the template from
+a feature branch based on `master`, using GitVersion defaults. Do not install a
+preset just to release the template. For a patch, the branch calculation and
+Tronador marker/tag previews must agree on the next patch after the last stable
+release. After the PR merges, operator publication is permitted only if repository
+Actions are disabled, no effective rules require checks, and no CI publisher owns
+the release. If any condition changes, recheck release ownership before tagging.
+
+This exception does not apply to generated applications or forks: select the
+appropriate GitVersion preset there. It does not change their CI or their
+`_VERSION` upgrade marker.
+
 ### When to invoke `cw-release`
 
 Use it whenever you are asked to:
@@ -687,7 +725,7 @@ In Claude Code (CLI, IDE extension, or web):
 
 ### What the skill does
 
-1. Detects the GitVersion flow in use (`gitversion_gitflow.yaml` or `gitversion_githubflow.yaml`).
+1. Verifies the active GitVersion flow, or the canonical template-source exception above.
 2. Reads the repo-local release policy from `.cloudopsworks/cloudopsworks-ci.yaml`.
 3. Drives the shared `tronador` CLI / `gh` release path end-to-end.
 4. Creates the correct branch, PR, tag, and GitHub Release in the right sequence.

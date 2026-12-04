@@ -366,11 +366,7 @@ apply to the entire job, not to a provider step. Leave this permission disabled 
 AWS, GCP and DigitalOcean. Never grant it to the untrusted PR build job itself.
 Recheck these permissions after each template upgrade.
 
-**Patch upgrade for existing GCP repositories:** Before installing the new
-workflows, set the GitHub Actions secret `DEPLOY_GCP_CREDENTIALS` at the
-same scope as the existing deployment credential. The upgraded workflows
-read only the new name. Keep the previous secret until all callers using it
-have been upgraded; the separate build and preview secrets are unchanged.
+GCP deployments use the GitHub Actions secret `DEPLOY_GCP_CREDENTIALS`.
 
 Custom callers of this template's reusable deployment or registry workflow must
 pass `native_azure: true` and grant their Azure-only calling job
@@ -389,9 +385,9 @@ target settings at the root under their workload key, without an outer
 `azure` or `digitalocean` key. Use existing resource names where possible;
 the examples show optional ID alternatives. In the shared Kubernetes and
 preview inputs, put settings directly under `azure`, `digitalocean` or `gcp`.
-These examples require Blueprint v5.10.117 or later on the v5.10 line. If your
-workflows still pin an older Blueprint commit, upgrade those pins before switching
-from IDs to names or using explicit GKE secret mappings.
+These examples require Blueprint v5.10.117 or later. Template workflows follow the
+`v5.10` tag for both the checkout action and the Blueprint code, so new patches
+on that line take effect without another template upgrade.
 
 For Kubernetes secrets, use [Azure Key Vault](https://external-secrets.io/latest/provider/azure-key-vault/)
 on AKS or [Google Secret Manager](https://external-secrets.io/latest/provider/google-secrets-manager/)

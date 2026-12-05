@@ -1,3 +1,14 @@
+<!--
+##
+# (c) 2021-2026
+#     Cloud Ops Works LLC - https://cloudops.works/
+#     Find us on:
+#       GitHub: https://github.com/cloudopsworks
+#       WebSite: https://cloudops.works
+#     Distributed Under Apache v2.0 License
+#
+-->
+
 # Node App Template Usage Guide
 
 ## Agent command policy
@@ -366,7 +377,15 @@ apply to the entire job, not to a provider step. Leave this permission disabled 
 AWS, GCP and DigitalOcean. Never grant it to the untrusted PR build job itself.
 Recheck these permissions after each template upgrade.
 
-GCP deployments use the GitHub Actions secret `DEPLOY_GCP_CREDENTIALS`.
+For GCP deployment, destruction, and state unlock, set the GitHub Actions
+secret `DEPLOY_GCP_CREDENTIALS` to the service account JSON. The workflows pass
+it as the Blueprint input `gcp_credentials`; `GOOGLE_CREDENTIALS` is an
+environment variable for tooling, not a GitHub secret name.
+
+GCP image publication uses `BUILD_GCP_CREDENTIALS`. GCP preview deployment and
+teardown pass `PREVIEW_GCP_CREDENTIALS` to Blueprint. The PR preview job also
+uses `DEPLOY_GCP_CREDENTIALS` for its separate `GOOGLE_CREDENTIALS` environment
+mapping; it does not replace the preview credential passed to Blueprint.
 
 Custom callers of this template's reusable deployment or registry workflow must
 pass `native_azure: true` and grant their Azure-only calling job
